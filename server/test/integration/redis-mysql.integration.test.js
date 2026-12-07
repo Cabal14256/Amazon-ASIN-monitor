@@ -736,7 +736,13 @@ integrationTest(
              ('stats-group-5', 'stats-asin-5', 'B0000STAT5', 'ASIN', 'US', 1, '2020-10-01 09:59:59'),
              ('stats-group-6', 'stats-asin-6', 'B0000STAT6', 'ASIN', 'US', 1, '2020-10-16 12:00:01')`,
         );
-        const counts = ({ totalChecks, brokenCount, normalCount, asinCount, groupCount }) => ({
+        const counts = ({
+          totalChecks,
+          brokenCount,
+          normalCount,
+          asinCount,
+          groupCount,
+        }) => ({
           totalChecks: Number(totalChecks),
           brokenCount: Number(brokenCount),
           normalCount: Number(normalCount),
@@ -756,8 +762,16 @@ integrationTest(
           groupCount: 2,
         });
         assert.deepEqual(
-          counts(await MonitorHistory.getStatistics({ ...range, country: 'DE' })),
-          { totalChecks: 2, brokenCount: 1, normalCount: 0, asinCount: 1, groupCount: 2 },
+          counts(
+            await MonitorHistory.getStatistics({ ...range, country: 'DE' }),
+          ),
+          {
+            totalChecks: 2,
+            brokenCount: 1,
+            normalCount: 0,
+            asinCount: 1,
+            groupCount: 2,
+          },
         );
       },
     );
