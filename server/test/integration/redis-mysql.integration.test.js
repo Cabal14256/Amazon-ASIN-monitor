@@ -446,6 +446,7 @@ integrationTest(
     );
     let FeishuConfig;
     let VariantSplitState;
+    let MonitorHistory;
     try {
       Object.assign(process.env, safeEnvironment);
       applicationPool = require('../../src/config/database').pool;
@@ -455,6 +456,7 @@ integrationTest(
         require('../../src/services/schemaAuditService').auditSchemas;
       FeishuConfig = require('../../src/models/FeishuConfig');
       VariantSplitState = require('../../src/models/VariantSplitState');
+      MonitorHistory = require('../../src/models/MonitorHistory');
     } finally {
       for (const [key, value] of Object.entries(previousEnvironment)) {
         if (value === undefined) delete process.env[key];
@@ -714,6 +716,48 @@ integrationTest(
               last_emergency_at: null,
             },
           ],
+        );
+      },
+    );
+
+    await context.test(
+      '全部国家的 ASIN 总体统计保留历史身份、去重和精确时间边界',
+      async () => {
+        await mysqlConnection.query(
+          `INSERT INTO \`${mainDatabase}\`.monitor_history
+             (variant_group_id, asin_id, asin_code, check_type, country, is_broken, check_time)
+           VALUES
+             ('stats-group-1', 'stats-asin-1', 'B0000STAT1', 'ASIN', 'US', 0, '2020-10-01 10:00:00'),
+             ('stats-group-1', 'stats-asin-1', 'B0000STAT1', 'ASIN', 'DE', 1, '2020-10-16 12:00:00'),
+             ('stats-group-2', NULL, 'B0000STAT2', 'ASIN', 'DE', NULL, '2020-10-16 12:00:00'),
+             (NULL, 'stats-asin-3', NULL, 'ASIN', 'US', 0, '2020-10-16 11:00:00'),
+             ('stats-group-3', NULL, '', 'ASIN', 'DE', 1, '2020-10-16 11:00:00'),
+             ('stats-group-4', 'stats-asin-4', 'B0000STAT4', 'GROUP', 'US', 1, '2020-10-16 11:00:00'),
+             ('stats-group-5', 'stats-asin-5', 'B0000STAT5', 'ASIN', 'US', 1, '2020-10-01 09:59:59'),
+             ('stats-group-6', 'stats-asin-6', 'B0000STAT6', 'ASIN', 'US', 1, '2020-10-16 12:00:01')`,
+        );
+        const counts = ({ totalChecks, brokenCount, normalCount, asinCount, groupCount }) => ({
+          totalChecks: Number(totalChecks),
+          brokenCount: Number(brokenCount),
+          normalCount: Number(normalCount),
+          asinCount: Number(asinCount),
+          groupCount: Number(groupCount),
+        });
+        const range = {
+          checkType: 'ASIN',
+          startTime: '2020-10-01 10:00:00',
+          endTime: '2020-10-16 12:00:00',
+        };
+        assert.deepEqual(counts(await MonitorHistory.getStatistics(range)), {
+          totalChecks: 4,
+          brokenCount: 1,
+          normalCount: 2,
+          asinCount: 2,
+          groupCount: 2,
+        });
+        assert.deepEqual(
+          counts(await MonitorHistory.getStatistics({ ...range, country: 'DE' })),
+          { totalChecks: 2, brokenCount: 1, normalCount: 0, asinCount: 1, groupCount: 2 },
         );
       },
     );

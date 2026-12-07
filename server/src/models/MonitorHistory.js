@@ -1639,17 +1639,57 @@ class MonitorHistory {
       endTime = '',
     } = params;
 
+    const startDate = parseDateTimeInput(startTime);
+    const endDate = parseDateTimeInput(endTime);
+    // Probing the historical group index adds overhead for short queries.
+    const useIndexedAsinRange =
+      checkType === 'ASIN' &&
+      !variantGroupId &&
+      !asinId &&
+      !country &&
+      startDate &&
+      endDate &&
+      endDate.getTime() - startDate.getTime() >= 14 * 24 * 60 * 60 * 1000;
+    let groupCountSql = 'COUNT(DISTINCT variant_group_id)';
+    if (useIndexedAsinRange) {
+      // The range index covers the other metrics. Probe each historical group
+      // for one matching row to avoid fetching a group ID for every check.
+      groupCountSql = `(
+        SELECT COUNT(*)
+        FROM (
+          SELECT DISTINCT variant_group_id
+          FROM monitor_history
+          WHERE variant_group_id IS NOT NULL
+        ) AS history_groups
+        WHERE (
+          SELECT /*+ JOIN_INDEX(group_history idx_variant_group_time_asin_broken) */ 1
+          FROM monitor_history group_history
+          WHERE group_history.variant_group_id = history_groups.variant_group_id
+            AND group_history.check_time >= ?
+            AND group_history.check_time <= ?
+            AND ${MonitorHistory.getAnalyticsAsinHistoryFilter(
+              'group_history.check_type',
+              'group_history.asin_id',
+              'group_history.asin_code',
+            )}
+          LIMIT 1
+        ) IS NOT NULL
+      )`;
+    }
+    const rangeIndexHint = useIndexedAsinRange
+      ? '/*+ JOIN_INDEX(monitor_history idx_check_type_time_country_asin_broken) */'
+      : '';
     let sql = `
-      SELECT
+      SELECT ${rangeIndexHint}
         COUNT(*) as total_checks,
         SUM(CASE WHEN is_broken = 1 THEN 1 ELSE 0 END) as broken_count,
         SUM(CASE WHEN is_broken = 0 THEN 1 ELSE 0 END) as normal_count,
-        COUNT(DISTINCT variant_group_id) as group_count,
+        ${groupCountSql} as group_count,
         COUNT(DISTINCT asin_id) as asin_count
       FROM monitor_history
       WHERE 1=1
     `;
-    const conditions = [];
+    const conditions = useIndexedAsinRange ? [startTime, endTime] : [];
 
     if (variantGroupId) {
       sql += ` AND variant_group_id = ?`;
